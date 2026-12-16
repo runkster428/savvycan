@@ -1,0 +1,688 @@
+#include <QCanBus>
+#include <QListWidget>
+#include <QPushButton>
+#include <QGroupBox>
+#include <QLabel>
+#include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QApplication>
+#include "newconnectiondialog.h"
+#include "gsusb_connection.h"
+#include "ui_newconnectiondialog.h"
+#include "picoflexray.h"
+#include "connections/devicescanner.h"
+
+NewConnectionDialog::NewConnectionDialog(QVector<QString>* gvretips, QVector<QString>* kayakhosts, QWidget *parent) :
+    QDialog(parent),
+    ui(new Ui::NewConnectionDialog),
+    remoteDeviceIPGVRET(gvretips),
+    remoteBusKayak(kayakhosts)
+{
+    ui->setupUi(this);
+    if (isSerialBusAvailable())
+    {
+        ui->rbSocketCAN->setEnabled(true);
+    }
+    else
+    {
+        ui->rbSocketCAN->setEnabled(false);
+        QString errorString;
+        const QList<QCanBusDeviceInfo> devices = QCanBus::instance()->availableDevices(QStringLiteral("socketcan"), &errorString);
+        if (!errorString.isEmpty()) ui->rbSocketCAN->setToolTip(errorString);
+    }
+
+
+    connect(ui->rbGVRET, &QAbstractButton::clicked, this, &NewConnectionDialog::handleConnTypeChanged);
+    connect(ui->rbSocketCAN, &QAbstractButton::clicked, this, &NewConnectionDialog::handleConnTypeChanged);
+    connect(ui->rbRemote, &QAbstractButton::clicked, this, &NewConnectionDialog::handleConnTypeChanged);
+    connect(ui->rbKayak, &QAbstractButton::clicked, this, &NewConnectionDialog::handleConnTypeChanged);
+    connect(ui->rbMQTT, &QAbstractButton::clicked, this, &NewConnectionDialog::handleConnTypeChanged);
+    connect(ui->rbLawicel, &QAbstractButton::clicked, this, &NewConnectionDialog::handleConnTypeChanged);
+    connect(ui->rbCANserver, &QAbstractButton::clicked, this, &NewConnectionDialog::handleConnTypeChanged);
+    connect(ui->rbCanlogserver, &QAbstractButton::clicked, this, &NewConnectionDialog::handleConnTypeChanged);
+    connect(ui->rbPicoFlexRay, &QAbstractButton::clicked, this, &NewConnectionDialog::handleConnTypeChanged);
+    connect(ui->rbGsUsb, &QAbstractButton::clicked, this, &NewConnectionDialog::handleConnTypeChanged);
+    if (!GsUsbConnection::isAvailable())
+    {
+        ui->rbGsUsb->setEnabled(false);
+        ui->rbGsUsb->setToolTip(tr("This SavvyCAN was built without libusb"));
+    }
+    if (!PicoFlexRay::isAvailable())
+    {
+        ui->rbPicoFlexRay->setEnabled(false);
+        ui->rbPicoFlexRay->setToolTip(tr("This SavvyCAN was built without libusb"));
+    }
+
+    connect(ui->cbDeviceType, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &NewConnectionDialog::handleDeviceTypeChanged);
+    connect(ui->btnOK, &QPushButton::clicked, this, &NewConnectionDialog::handleCreateButton);
+
+    ui->lblDeviceType->setHidden(true);
+    ui->cbDeviceType->setHidden(true);
+    ui->cbCANSpeed->setHidden(true);
+    ui->cbSerialSpeed->setHidden(true);
+    ui->lblCANSpeed->setHidden(true);
+    ui->lblSerialSpeed->setHidden(true);
+    ui->cbCanFd->setHidden(true);
+    ui->cbDataRate->setHidden(true);
+    ui->lblDataRate->setHidden(true);
+
+    selectSerial();
+
+    buildDetectPanel(); //detected devices are the primary way to connect; manual setup collapses below
+
+    qDebug() << "Was passed " << remoteDeviceIPGVRET->count() << " remote GVRET IPs";
+    qDebug() << "Was passed " << remoteBusKayak->count() << " remote Kayak Busses";
+}
+
+//Build the "Detected devices" group at the top of the dialog and a collapsible toggle for the
+//original manual controls. Picking a detected device drives the same manual controls, so the
+//existing getConnectionType()/getPortName()/… path (and the Create button) are unchanged.
+void NewConnectionDialog::buildDetectPanel()
+{
+    mManualWidgets = { ui->gbType, ui->lblDeviceType, ui->cbDeviceType, ui->lPort, ui->cbPort,
+                       ui->lblSerialSpeed, ui->cbSerialSpeed, ui->lblCANSpeed, ui->cbCANSpeed,
+                       ui->cbCanFd, ui->lblDataRate, ui->cbDataRate };
+
+    QGroupBox *box = new QGroupBox(tr("Detected devices"), this);
+    QVBoxLayout *v = new QVBoxLayout(box);
+    QLabel *hint = new QLabel(tr("Pick a detected device to connect (double-click to connect at once), "
+                                 "or open Manual setup below."), box);
+    hint->setWordWrap(true);
+    v->addWidget(hint);
+    mDetectedList = new QListWidget(box);
+    mDetectedList->setSelectionMode(QAbstractItemView::SingleSelection);
+    v->addWidget(mDetectedList);
+    QHBoxLayout *btnRow = new QHBoxLayout();
+    QPushButton *rescan = new QPushButton(tr("Rescan"), box);
+    connect(rescan, &QPushButton::clicked, this, &NewConnectionDialog::rescanDevices);
+    btnRow->addWidget(rescan);
+    QPushButton *identify = new QPushButton(tr("Identify selected"), box);
+    identify->setToolTip(tr("Probe the selected serial device with the GVRET handshake to confirm it's a GVRET adapter"));
+    connect(identify, &QPushButton::clicked, this, &NewConnectionDialog::onIdentifyClicked);
+    btnRow->addWidget(identify);
+    btnRow->addStretch(1);
+    v->addLayout(btnRow);
+    connect(mDetectedList, &QListWidget::itemClicked, this, &NewConnectionDialog::onDetectedClicked);
+    connect(mDetectedList, &QListWidget::itemActivated, this, &NewConnectionDialog::onDetectedActivated);
+
+    mManualToggle = new QPushButton(tr("Manual setup ▸"), this);
+    mManualToggle->setCheckable(true);
+    connect(mManualToggle, &QPushButton::toggled, this, [this](bool on){
+        mManualToggle->setText(on ? tr("Manual setup ▾") : tr("Manual setup ▸"));
+        setManualVisible(on);
+    });
+
+    ui->verticalLayout->insertWidget(0, box);            //detected group at the very top
+    ui->verticalLayout->insertWidget(1, mManualToggle);  //toggle above the manual block
+
+    setManualVisible(false); //collapsed by default
+    rescanDevices();
+}
+
+void NewConnectionDialog::setManualVisible(bool show)
+{
+    if (!show) {
+        for (QWidget *w : mManualWidgets) if (w) w->setVisible(false);
+        return;
+    }
+    //reveal the type picker + port, then let the per-type logic set the rest of the fields' visibility
+    ui->gbType->setVisible(true);
+    ui->lPort->setVisible(true);
+    ui->cbPort->setVisible(true);
+    handleConnTypeChanged();
+}
+
+void NewConnectionDialog::rescanDevices()
+{
+    if (!mDetectedList) return;
+    mDetectedList->clear();
+    mDetected = DeviceScanner::scan(*remoteDeviceIPGVRET, *remoteBusKayak);
+    if (mDetected.isEmpty()) {
+        QListWidgetItem *none = new QListWidgetItem(tr("No devices detected — use Manual setup"), mDetectedList);
+        none->setFlags(Qt::NoItemFlags);
+        return;
+    }
+    for (int i = 0; i < mDetected.size(); i++) {
+        const DetectedDevice &d = mDetected.at(i);
+        const QString conf = d.confidence == DetectedDevice::Certain ? QString()
+                           : d.confidence == DetectedDevice::Likely  ? tr("  (likely)")
+                           :                                           tr("  (confirm type)");
+        QListWidgetItem *it = new QListWidgetItem(
+            QStringLiteral("%1 — %2%3").arg(d.displayName, d.location, conf), mDetectedList);
+        it->setData(Qt::UserRole, i);
+        if (!d.detail.isEmpty()) it->setToolTip(d.detail);
+    }
+}
+
+//Drive the manual controls from a detected device so the existing create path connects to it.
+void NewConnectionDialog::applyDetected(const DetectedDevice &d)
+{
+    if (d.type == CANCon::NONE) return;
+    setPortName(d.type, d.portArg, d.driver); //checks the right connection-type radio
+    handleConnTypeChanged();                   //populate cbPort / cbDeviceType for that type
+    if (d.type == CANCon::SERIALBUS && !d.driver.isEmpty()) {
+        int idx = ui->cbDeviceType->findText(d.driver);
+        if (idx >= 0) { ui->cbDeviceType->setCurrentIndex(idx); handleDeviceTypeChanged(); }
+    }
+    int idx = ui->cbPort->findText(d.portArg);
+    if (idx >= 0) ui->cbPort->setCurrentIndex(idx);
+    else if (ui->cbPort->isEditable()) ui->cbPort->setCurrentText(d.portArg);
+    //a generic serial chip is only a guess - open manual so the user can confirm/change the protocol
+    if (d.confidence == DetectedDevice::Unknown && mManualToggle && !mManualToggle->isChecked())
+        mManualToggle->setChecked(true);
+}
+
+void NewConnectionDialog::onDetectedClicked(QListWidgetItem *item)
+{
+    if (!item) return;
+    const int i = item->data(Qt::UserRole).toInt();
+    if (i < 0 || i >= mDetected.size()) return;
+    applyDetected(mDetected.at(i));
+}
+
+void NewConnectionDialog::onDetectedActivated(QListWidgetItem *item)
+{
+    if (!item) return;
+    const int i = item->data(Qt::UserRole).toInt();
+    if (i < 0 || i >= mDetected.size()) return;
+    const DetectedDevice d = mDetected.at(i);
+    applyDetected(d);
+    if (d.confidence != DetectedDevice::Unknown) accept(); //confident match: connect straight away
+}
+
+//Opt-in: actively probe the selected serial device with the GVRET handshake to confirm it (and whether
+//it does CAN FD), promoting a "likely" guess to "certain". Only serial ports can be probed.
+void NewConnectionDialog::onIdentifyClicked()
+{
+    QListWidgetItem *item = mDetectedList ? mDetectedList->currentItem() : nullptr;
+    if (!item) return;
+    const int i = item->data(Qt::UserRole).toInt();
+    if (i < 0 || i >= mDetected.size()) return;
+    DetectedDevice &d = mDetected[i];
+    if (d.type != CANCon::GVRET_SERIAL && d.type != CANCon::LAWICEL) {
+        item->setToolTip(tr("Only a serial device can be probed for GVRET."));
+        return;
+    }
+
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    QString probeDetails; bool fd = false;
+    const bool isGvret = DeviceScanner::probeGvret(d.portArg, probeDetails, fd);
+    QApplication::restoreOverrideCursor();
+
+    if (isGvret) {
+        d.type = CANCon::GVRET_SERIAL;
+        d.confidence = DetectedDevice::Certain;
+        if (!d.hasUserLabel) //keep the user's own label if they set one
+            d.displayName = fd ? tr("GVRET device (CAN FD)") : tr("GVRET device");
+        //probeDetails already reads like "GVRET build 345, 2 buses (bus0 CAN FD @ 5000k, bus1 classic)"
+        d.detail = d.detail.isEmpty() ? probeDetails : (probeDetails + " — " + d.detail);
+    } else {
+        d.detail = d.detail.isEmpty() ? tr("no GVRET reply") : (tr("no GVRET reply") + " — " + d.detail);
+    }
+
+    const QString conf = d.confidence == DetectedDevice::Certain ? QString()
+                       : d.confidence == DetectedDevice::Likely  ? tr("  (likely)")
+                       :                                           tr("  (confirm type)");
+    item->setText(QStringLiteral("%1 — %2%3").arg(d.displayName, d.location, conf));
+    if (!d.detail.isEmpty()) item->setToolTip(d.detail);
+    //reflect the (now certain) pick into the manual controls too
+    applyDetected(d);
+}
+
+NewConnectionDialog::~NewConnectionDialog()
+{
+    delete ui;
+}
+
+void NewConnectionDialog::handleCreateButton()
+{
+    accept();
+}
+
+void NewConnectionDialog::handleConnTypeChanged()
+{
+    if (ui->rbGVRET->isChecked()) selectSerial();
+    if (ui->rbSocketCAN->isChecked()) selectSocketCan();
+    if (ui->rbLawicel->isChecked()) selectLawicel();
+    if (ui->rbRemote->isChecked()) selectRemote();
+    if (ui->rbKayak->isChecked()) selectKayak();
+    if (ui->rbMQTT->isChecked()) selectMQTT();
+    if (ui->rbCANserver->isChecked()) selectCANserver();
+    if (ui->rbCanlogserver->isChecked()) selectCANlogserver();
+    if (ui->rbPicoFlexRay->isChecked()) selectPicoFlexRay();
+    if (ui->rbGsUsb->isChecked()) selectGsUsb();
+}
+
+void NewConnectionDialog::handleDeviceTypeChanged()
+{
+
+    ui->cbPort->clear();
+    canDevices = QCanBus::instance()->availableDevices(ui->cbDeviceType->currentText());
+
+    for (int i = 0; i < canDevices.count(); i++)
+        ui->cbPort->addItem(canDevices[i].name());
+}
+
+void NewConnectionDialog::selectLawicel()
+{
+    ui->lPort->setText("Serial Port:");
+
+    ui->lblDeviceType->setHidden(true);
+    ui->cbDeviceType->setHidden(true);
+
+    ui->cbCANSpeed->setHidden(false);
+    ui->cbSerialSpeed->setHidden(false);
+    ui->lblCANSpeed->setHidden(false);
+    ui->lblSerialSpeed->setHidden(false);
+    ui->cbCanFd->setHidden(false);
+    ui->cbDataRate->setHidden(false);
+    ui->lblDataRate->setHidden(false);
+
+    ui->cbPort->clear();
+    ports = QSerialPortInfo::availablePorts();
+
+    for (int i = 0; i < ports.count(); i++)
+        ui->cbPort->addItem(ports[i].portName());
+
+    fillBusSpeedLists();
+    if (ui->cbSerialSpeed->count() == 0)
+    {
+        ui->cbSerialSpeed->addItem("115200");
+        ui->cbSerialSpeed->addItem("150000");
+        ui->cbSerialSpeed->addItem("250000");
+        ui->cbSerialSpeed->addItem("500000");
+        ui->cbSerialSpeed->addItem("1000000");
+        ui->cbSerialSpeed->addItem("2000000");
+        ui->cbSerialSpeed->addItem("3000000");
+    }
+
+}
+
+void NewConnectionDialog::selectSerial()
+{
+    ui->lPort->setText("Serial Port:");
+
+    ui->lblDeviceType->setHidden(true);
+    ui->cbDeviceType->setHidden(true);
+    ui->cbCANSpeed->setHidden(true);
+    ui->cbSerialSpeed->setHidden(true);
+    ui->lblCANSpeed->setHidden(true);
+    ui->lblSerialSpeed->setHidden(true);
+    ui->cbCanFd->setHidden(true);
+    ui->cbDataRate->setHidden(true);
+    ui->lblDataRate->setHidden(true);
+
+    ui->cbPort->clear();
+    ports = QSerialPortInfo::availablePorts();
+
+    for (int i = 0; i < ports.count(); i++)
+        ui->cbPort->addItem(ports[i].portName());
+}
+
+void NewConnectionDialog::selectSocketCan()
+{
+    ui->lPort->setText("Port:");
+    ui->lblDeviceType->setHidden(false);
+    ui->cbDeviceType->setHidden(false);
+    //CAN speed, CAN FD and the CAN FD data rate are passed to the QtSerialBus driver. Drivers that can't set
+    //bit rates themselves (e.g. socketcan, configured with "ip link") ignore the speeds but still need CAN FD
+    //enabled to receive and send CAN FD frames.
+    ui->cbCANSpeed->setHidden(false);
+    ui->cbSerialSpeed->setHidden(true);
+    ui->lblCANSpeed->setHidden(false);
+    ui->lblSerialSpeed->setHidden(true);
+    ui->cbCanFd->setHidden(false);
+    ui->cbDataRate->setHidden(false);
+    ui->lblDataRate->setHidden(false);
+    fillBusSpeedLists();
+
+    ui->cbDeviceType->clear();
+    QStringList plugins;
+    plugins = QCanBus::instance()->plugins();
+    for (int i = 0; i < plugins.count(); i++)
+        ui->cbDeviceType->addItem(plugins[i]);
+
+}
+
+void NewConnectionDialog::selectRemote()
+{
+    ui->lPort->setText("IP Address:");
+
+    ui->lblDeviceType->setHidden(true);
+    ui->cbDeviceType->setHidden(true);
+    ui->cbCANSpeed->setHidden(true);
+    ui->cbSerialSpeed->setHidden(true);
+    ui->lblCANSpeed->setHidden(true);
+    ui->lblSerialSpeed->setHidden(true);
+    ui->cbCanFd->setHidden(true);
+    ui->cbDataRate->setHidden(true);
+    ui->lblDataRate->setHidden(true);
+
+    ui->cbPort->clear();
+    foreach(QString pName, *remoteDeviceIPGVRET)
+    {
+        ui->cbPort->addItem(pName);
+    }
+}
+
+void NewConnectionDialog::selectKayak()
+{
+    ui->lPort->setText("Available Bus(<bus,...>@can://<ip>:<port>):");
+
+    ui->lblDeviceType->setHidden(true);
+    ui->cbDeviceType->setHidden(true);
+    ui->cbCANSpeed->setHidden(true);
+    ui->cbSerialSpeed->setHidden(true);
+    ui->lblCANSpeed->setHidden(true);
+    ui->lblSerialSpeed->setHidden(true);
+    ui->cbCanFd->setHidden(true);
+    ui->cbDataRate->setHidden(true);
+    ui->lblDataRate->setHidden(true);
+
+    ui->cbPort->clear();
+    foreach(QString pName, *remoteBusKayak)
+    {
+        ui->cbPort->addItem(pName);
+    }
+}
+
+void NewConnectionDialog::selectMQTT()
+{
+    ui->lPort->setText("Topic Name:");
+
+    ui->lblDeviceType->setHidden(true);
+    ui->cbDeviceType->setHidden(true);
+    ui->cbCANSpeed->setHidden(true);
+    ui->cbSerialSpeed->setHidden(true);
+    ui->lblCANSpeed->setHidden(true);
+    ui->lblSerialSpeed->setHidden(true);
+    ui->cbCanFd->setHidden(true);
+    ui->cbDataRate->setHidden(true);
+    ui->lblDataRate->setHidden(true);
+
+    ui->cbPort->clear();
+}
+
+void NewConnectionDialog::selectCANserver()
+{
+    ui->lPort->setText("CANserver IP Address:");
+
+    ui->lblDeviceType->setHidden(true);
+    ui->cbDeviceType->setHidden(true);
+    ui->cbCANSpeed->setHidden(true);
+    ui->cbSerialSpeed->setHidden(true);
+    ui->lblCANSpeed->setHidden(true);
+    ui->lblSerialSpeed->setHidden(true);
+    ui->cbCanFd->setHidden(true);
+    ui->cbDataRate->setHidden(true);
+    ui->lblDataRate->setHidden(true);
+
+    ui->cbPort->clear();
+}
+
+void NewConnectionDialog::selectCANlogserver()
+{
+    ui->lPort->setText("CANlogserver IP Address:");
+
+    ui->lblDeviceType->setHidden(true);
+    ui->cbDeviceType->setHidden(true);
+    ui->cbCANSpeed->setHidden(true);
+    ui->cbSerialSpeed->setHidden(true);
+    ui->lblCANSpeed->setHidden(true);
+    ui->lblSerialSpeed->setHidden(true);
+    ui->cbCanFd->setHidden(true);
+    ui->cbDataRate->setHidden(true);
+    ui->lblDataRate->setHidden(true);
+
+    ui->cbPort->clear();
+}
+
+void NewConnectionDialog::selectPicoFlexRay()
+{
+    ui->lPort->setText("Device serial number (empty: first one found):");
+
+    ui->lblDeviceType->setHidden(true);
+    ui->cbDeviceType->setHidden(true);
+    ui->cbCANSpeed->setHidden(true);
+    ui->cbSerialSpeed->setHidden(true);
+    ui->lblCANSpeed->setHidden(true);
+    ui->lblSerialSpeed->setHidden(true);
+    ui->cbCanFd->setHidden(true);
+    ui->cbDataRate->setHidden(true);
+    ui->lblDataRate->setHidden(true);
+
+    ui->cbPort->clear();
+    ui->cbPort->addItems(PicoFlexRay::availableDevices());
+}
+
+void NewConnectionDialog::selectGsUsb()
+{
+    ui->lPort->setText("Device serial number (empty: first one found):");
+
+    ui->lblDeviceType->setHidden(true);
+    ui->cbDeviceType->setHidden(true);
+    ui->cbCANSpeed->setHidden(false);   //the bitrate of the channel; the adapter uses this for bus 0
+    ui->lblCANSpeed->setHidden(false);
+    ui->cbSerialSpeed->setHidden(true);
+    ui->lblSerialSpeed->setHidden(true);
+    ui->cbCanFd->setHidden(true);       //classic CAN only for now
+    ui->cbDataRate->setHidden(true);
+    ui->lblDataRate->setHidden(true);
+
+    ui->cbPort->clear();
+    ui->cbPort->addItems(GsUsbConnection::availableDevices());
+}
+
+void NewConnectionDialog::setPortName(CANCon::type pType, QString pPortName, QString pDriver)
+{
+
+    switch(pType)
+    {
+        case CANCon::GVRET_SERIAL:
+            ui->rbGVRET->setChecked(true);
+            break;
+        case CANCon::SERIALBUS:
+            ui->rbSocketCAN->setChecked(true);
+            break;
+        case CANCon::REMOTE:
+            ui->rbRemote->setChecked(true);
+            break;
+        case CANCon::KAYAK:
+            ui->rbKayak->setChecked(true);
+            break;
+        case CANCon::MQTT:
+            ui->rbMQTT->setChecked(true);
+            break;
+        case CANCon::LAWICEL:
+            ui->rbLawicel->setChecked(true);
+            break;
+        case CANCon::CANSERVER:
+          ui->rbCANserver->setChecked(true);
+          break;
+        case CANCon::CANLOGSERVER:
+          ui->rbCanlogserver->setChecked(true);
+          break;
+        case CANCon::PICOFLEXRAY:
+          ui->rbPicoFlexRay->setChecked(true);
+          break;
+        case CANCon::GSUSB:
+          ui->rbGsUsb->setChecked(true);
+          break;
+        default: {}
+    }
+
+    /* refresh names whenever needed */
+    //handleConnTypeChanged();
+
+    switch(pType)
+    {
+        case CANCon::GVRET_SERIAL:
+        case CANCon::LAWICEL:
+        {
+            int idx = ui->cbPort->findText(pPortName);
+            if( idx<0 ) idx=0;
+            ui->cbPort->setCurrentIndex(idx);
+            break;
+        }
+        case CANCon::SERIALBUS:
+        {
+            int idx = ui->cbDeviceType->findText(pDriver);
+            if (idx < 0) idx = 0;
+            ui->cbDeviceType->setCurrentIndex(idx);
+            idx = ui->cbPort->findText(pPortName);
+            if( idx < 0 ) idx = 0;
+            ui->cbPort->setCurrentIndex(idx);
+            break;
+        }
+        case CANCon::REMOTE:
+        {
+            int idx = ui->cbPort->findText(pPortName);
+            if (idx > -1) ui->cbPort->setCurrentIndex(idx);
+            else ui->cbPort->addItem(pPortName);
+            break;
+        }
+        case CANCon::KAYAK:
+        {
+            int idx = ui->cbPort->findText(pPortName);
+            if (idx > -1) ui->cbPort->setCurrentIndex(idx);
+            else ui->cbPort->addItem(pPortName);
+            break;
+        }
+        case CANCon::MQTT:
+            ui->cbPort->setCurrentText(pPortName);
+            break;
+        case CANCon::CANSERVER:
+        case CANCon::CANLOGSERVER:
+        case CANCon::PICOFLEXRAY:
+        case CANCon::GSUSB:
+        {
+            ui->cbPort->setCurrentText(pPortName);
+            break;
+        }
+        default: {}
+    }
+}
+
+QString NewConnectionDialog::getPortName()
+{
+    switch( getConnectionType() ) {
+    case CANCon::GVRET_SERIAL:
+    case CANCon::SERIALBUS:
+    case CANCon::REMOTE:
+    case CANCon::MQTT:
+    case CANCon::LAWICEL:
+        return ui->cbPort->currentText();
+    case CANCon::KAYAK:
+        return ui->cbPort->currentText();
+    case CANCon::CANSERVER:
+    case CANCon::CANLOGSERVER:
+    case CANCon::PICOFLEXRAY:
+    case CANCon::GSUSB:
+        return ui->cbPort->currentText();
+
+    default:
+        qDebug() << "getPortName: can't get port";
+    }
+
+    return "";
+}
+
+QString NewConnectionDialog::getDriverName()
+{
+    if (getConnectionType() == CANCon::SERIALBUS)
+    {
+        return ui->cbDeviceType->currentText();
+    }
+    return "N/A";
+}
+
+int NewConnectionDialog::getSerialSpeed()
+{
+    if (getConnectionType() == CANCon::LAWICEL)
+    {
+        return ui->cbSerialSpeed->currentText().toInt();
+    }
+    else return 0;
+}
+
+//connection types whose CAN speed / CAN FD / data rate are chosen in this dialog
+bool NewConnectionDialog::hasBusSettings()
+{
+    return getConnectionType() == CANCon::LAWICEL || getConnectionType() == CANCon::SERIALBUS;
+}
+
+//CAN speed and CAN FD data rate choices shared by LAWICEL and QtSerialBus. Defaults to 500k / 2M.
+void NewConnectionDialog::fillBusSpeedLists()
+{
+    if (ui->cbCANSpeed->count() == 0)
+    {
+        ui->cbCANSpeed->addItem("10000");
+        ui->cbCANSpeed->addItem("20000");
+        ui->cbCANSpeed->addItem("50000");
+        ui->cbCANSpeed->addItem("83333");
+        ui->cbCANSpeed->addItem("100000");
+        ui->cbCANSpeed->addItem("125000");
+        ui->cbCANSpeed->addItem("250000");
+        ui->cbCANSpeed->addItem("500000");
+        ui->cbCANSpeed->addItem("1000000");
+        ui->cbCANSpeed->setCurrentText("500000");
+    }
+    if (ui->cbDataRate->count() == 0)
+    {
+        ui->cbDataRate->addItem("1000000");
+        ui->cbDataRate->addItem("2000000");
+        ui->cbDataRate->addItem("4000000");
+        ui->cbDataRate->addItem("5000000");
+        ui->cbDataRate->setCurrentText("2000000");
+    }
+}
+
+int NewConnectionDialog::getBusSpeed()
+{
+    if (hasBusSettings())
+    {
+        return ui->cbCANSpeed->currentText().toInt();
+    }
+    else return 0;
+}
+
+CANCon::type NewConnectionDialog::getConnectionType()
+{
+    if (ui->rbGVRET->isChecked()) return CANCon::GVRET_SERIAL;
+    if (ui->rbSocketCAN->isChecked()) return CANCon::SERIALBUS;
+    if (ui->rbRemote->isChecked()) return CANCon::REMOTE;
+    if (ui->rbKayak->isChecked()) return CANCon::KAYAK;
+    if (ui->rbMQTT->isChecked()) return CANCon::MQTT;
+    if (ui->rbLawicel->isChecked()) return CANCon::LAWICEL;
+    if (ui->rbCANserver->isChecked()) return CANCon::CANSERVER;
+    if (ui->rbCanlogserver->isChecked()) return CANCon::CANLOGSERVER;
+    if (ui->rbPicoFlexRay->isChecked()) return CANCon::PICOFLEXRAY;
+    if (ui->rbGsUsb->isChecked()) return CANCon::GSUSB;
+    qDebug() << "getConnectionType: error";
+
+    return CANCon::NONE;
+}
+
+bool NewConnectionDialog::isSerialBusAvailable()
+{
+    if (QCanBus::instance()->plugins().count() > 0) return true;
+    return false;
+}
+
+int NewConnectionDialog::getDataRate()
+{
+    if (hasBusSettings())
+    {
+        return ui->cbDataRate->currentText().toInt();
+    }
+    else return 0;
+}
+
+bool NewConnectionDialog::isCanFd()
+ {
+     if (hasBusSettings())
+     {
+         return ui->cbCanFd->isChecked();
+     }
+     else return 0;
+ }
