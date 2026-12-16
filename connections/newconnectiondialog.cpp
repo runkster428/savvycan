@@ -67,6 +67,7 @@ NewConnectionDialog::NewConnectionDialog(QVector<QString>* gvretips, QVector<QSt
     ui->lblDataRate->setHidden(true);
 
     selectSerial();
+    fillBusSpeedLists(); //the CAN speed list must exist for detected devices too, which skip the select* calls
 
     buildDetectPanel(); //detected devices are the primary way to connect; manual setup collapses below
 
@@ -462,6 +463,8 @@ void NewConnectionDialog::selectGsUsb()
     ui->lblDeviceType->setHidden(true);
     ui->cbDeviceType->setHidden(true);
     ui->cbCANSpeed->setHidden(false);   //the bitrate of the channel; the adapter uses this for bus 0
+    ui->cbCANSpeed->setEnabled(true);
+    fillBusSpeedLists();
     ui->lblCANSpeed->setHidden(false);
     ui->cbSerialSpeed->setHidden(true);
     ui->lblSerialSpeed->setHidden(true);
