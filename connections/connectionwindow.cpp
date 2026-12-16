@@ -3,6 +3,7 @@
 #include <QThread>
 
 #include "connectionwindow.h"
+#include <QMessageBox>
 #include "mainwindow.h"
 #include "helpwindow.h"
 #include "ui_connectionwindow.h"
@@ -444,6 +445,18 @@ void ConnectionWindow::saveBusSettings()
         }
 
         conn_p->setBusSettings(offset, bus);
+
+        //Confirm what was saved, so there's no need to click Save again to check it took.
+        const QString speedText = bus.getSpeed() > 0
+            ? QStringLiteral("%1 bps").arg(bus.getSpeed())
+            : tr("not set (0). Pick a speed and save again.");
+        QMessageBox::information(this, tr("Bus settings saved"),
+            tr("Bus %1 on %2\n\nSpeed: %3\nEnabled: %4\nListen only: %5")
+                .arg(offset)
+                .arg(conn_p->getPort())
+                .arg(speedText)
+                .arg(bus.isActive() ? tr("yes") : tr("no"))
+                .arg(bus.isListenOnly() ? tr("yes") : tr("no")));
     }
 }
 
