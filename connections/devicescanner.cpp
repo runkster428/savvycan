@@ -1,5 +1,6 @@
 #include "connections/devicescanner.h"
 #include "connections/picoflexray.h"
+#include "connections/gsusb_connection.h"
 
 #include <QSerialPortInfo>
 #include <QSerialPort>
@@ -94,6 +95,22 @@ QList<DetectedDevice> DeviceScanner::scan(const QVector<QString> &gvretIps,
         }
     }
 
+    // 1b) gs_usb USB adapters (Innomaker USB2CAN / X2) over libusb - the USB serial number names each one
+    if (GsUsbConnection::isAvailable()) {
+        for (const QString &serial : GsUsbConnection::availableDevices()) {
+            DetectedDevice d;
+            const QString shortId = serial.right(8);
+            d.displayName = QStringLiteral("USB2CAN (gs_usb) %1").arg(shortId.isEmpty() ? serial : shortId);
+            d.location = serial;
+            d.detail = QStringLiteral("Innomaker gs_usb adapter over USB, serial %1").arg(serial);
+            d.type = CANCon::GSUSB;
+            d.portArg = serial;
+            d.labelKey = serial; //getLabelKey() for gs_usb is the USB serial (its port)
+            d.confidence = DetectedDevice::Certain;
+            out.append(d);
+        }
+    }
+
     // 2) QtSerialBus hardware, per installed plugin - the plugin names the device.
     // Skip plugins/devices that are virtual or mere driver placeholders (they aren't attached
     // hardware and otherwise flood the list): the virtualcan plugin, and any device the plugin
@@ -175,6 +192,7 @@ QList<DetectedDevice> DeviceScanner::scan(const QVector<QString> &gvretIps,
     auto rankOf = [](const DetectedDevice &d) -> int {
         switch (d.type) {
         case CANCon::PICOFLEXRAY: return 0; // USB (FlexRay)
+        case CANCon::GSUSB:       return 0; // USB (gs_usb CAN adapters)
         case CANCon::GVRET_SERIAL:
         case CANCon::LAWICEL:     return 0; // USB-serial adapters
         case CANCon::SERIALBUS:   return 1; // driver-mediated hardware / plugins
