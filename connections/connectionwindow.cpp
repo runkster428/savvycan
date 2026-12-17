@@ -353,8 +353,8 @@ void ConnectionWindow::showFirstLaunchPrompt()
     QMessageBox box(this);
     box.setIcon(QMessageBox::Information);
     box.setWindowTitle(tr("Set up CAN bus connections"));
-    box.setText(tr("Welcome. To start, set up your CAN bus connections: add your adapter on the connections screen and choose its bus speed."));
-    QPushButton *setupBtn = box.addButton(tr("Set up connections"), QMessageBox::AcceptRole);
+    box.setText(tr("Welcome. To start, create a connection for your CAN bus device: choose your adapter and set its bus speed."));
+    QPushButton *setupBtn = box.addButton(tr("Create connection"), QMessageBox::AcceptRole);
     box.addButton(tr("Later"), QMessageBox::RejectRole);
     box.setDefaultButton(setupBtn);
     box.exec();
@@ -363,6 +363,7 @@ void ConnectionWindow::showFirstLaunchPrompt()
         show();
         raise();
         activateWindow();
+        handleNewConn();
     }
 }
 
