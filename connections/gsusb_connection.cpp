@@ -53,6 +53,11 @@ GsUsbConnection::GsUsbConnection(QString serialNumber, int busSpeed) :
     , mContext(nullptr), mHandle(nullptr), mPollTimer(nullptr)
 #endif
 {
+    //Channel 0 shows the bitrate chosen in the dialog straight away, before the adapter is started
+    CANBus bus0;
+    bus0.setSpeed(mBusSpeed);
+    bus0.setActive(true);
+    setBusConfig(0, bus0);
     qDebug() << "GsUsbConnection()";
 }
 
