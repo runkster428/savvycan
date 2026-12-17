@@ -611,7 +611,8 @@ int NewConnectionDialog::getSerialSpeed()
 //connection types whose CAN speed / CAN FD / data rate are chosen in this dialog
 bool NewConnectionDialog::hasBusSettings()
 {
-    return getConnectionType() == CANCon::LAWICEL || getConnectionType() == CANCon::SERIALBUS;
+    return getConnectionType() == CANCon::LAWICEL || getConnectionType() == CANCon::SERIALBUS
+        || getConnectionType() == CANCon::GSUSB;
 }
 
 //CAN speed and CAN FD data rate choices shared by LAWICEL and QtSerialBus. Defaults to 500k / 2M.
