@@ -63,6 +63,13 @@ ConnectionWindow::ConnectionWindow(QWidget *parent) :
     ui->btnSendText->setEnabled(false);
     ui->lineSend->setEnabled(false);
 
+    //one-time reset: connections saved by earlier test builds are dropped so this version starts with an empty list
+    if (!settings.contains("Main/ConnectionsResetV1"))
+    {
+        settings.remove("connections");
+        settings.setValue("Main/ConnectionsResetV1", true);
+    }
+
     if (settings.value("Main/SaveRestoreConnectionsV2", true).toBool())
     {
         /* load connection configuration */
