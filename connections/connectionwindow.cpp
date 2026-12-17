@@ -38,6 +38,8 @@ ConnectionWindow::ConnectionWindow(QWidget *parent) :
     ui->tableConnections->setColumnWidth(2, 100); //Subtype
     ui->tableConnections->setColumnWidth(3, 130); //Port
     ui->tableConnections->setColumnWidth(4, 100); //Speed
+    //Light selection so the row text stays readable (the system highlight is dark teal on Windows)
+    ui->tableConnections->setStyleSheet("QTableView::item:selected { background-color: #CFE8FF; color: #000000; }");
     ui->tableConnections->setColumnWidth(5, 70);  //Buses
     ui->tableConnections->setColumnWidth(6, 200); //Status
     //the Label column is editable (double-click or F2); every other column stays read-only via flags()
