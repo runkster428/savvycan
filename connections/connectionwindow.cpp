@@ -4,6 +4,9 @@
 
 #include "connectionwindow.h"
 #include <QMessageBox>
+#include <QPushButton>
+#include <QTimer>
+#include "connections/gsusb_connection.h"
 #include "mainwindow.h"
 #include "helpwindow.h"
 #include "ui_connectionwindow.h"
@@ -39,7 +42,15 @@ ConnectionWindow::ConnectionWindow(QWidget *parent) :
     ui->tableConnections->setColumnWidth(3, 130); //Port
     ui->tableConnections->setColumnWidth(4, 100); //Speed
     //Light selection so the row text stays readable (the system highlight is dark teal on Windows)
-    ui->tableConnections->setStyleSheet("QTableView::item:selected { background-color: #CFE8FF; color: #000000; }");
+    ui->tableConnections->setStyleSheet("QTableView::item:selected, QTableView::item:selected:active, "
+        "QTableView::item:selected:!active, QTableView::item:focus, QTableView::item:hover:selected "
+        "{ background-color: #9ACDF0; color: #000000; }");
+    {
+        QPalette pal = ui->tableConnections->palette();
+        pal.setColor(QPalette::Highlight, QColor("#9ACDF0"));
+        pal.setColor(QPalette::HighlightedText, QColor("#000000"));
+        ui->tableConnections->setPalette(pal);
+    }
     ui->tableConnections->setColumnWidth(5, 70);  //Buses
     ui->tableConnections->setColumnWidth(6, 200); //Status
     //the Label column is editable (double-click or F2); every other column stays read-only via flags()
@@ -53,10 +64,11 @@ ConnectionWindow::ConnectionWindow(QWidget *parent) :
     ui->btnSendText->setEnabled(false);
     ui->lineSend->setEnabled(false);
 
-    if (settings.value("Main/SaveRestoreConnections", false).toBool())
+    if (settings.value("Main/SaveRestoreConnections", true).toBool())
     {
         /* load connection configuration */
         loadConnections();
+        QTimer::singleShot(1500, this, &ConnectionWindow::checkSavedDevicesPresent);
     }
 
     connect(ui->btnDisconnect, &QPushButton::clicked, this, &ConnectionWindow::handleRemoveConn); // <-- Disconnect
@@ -317,6 +329,44 @@ void ConnectionWindow::handleNewConn()
     delete thisDialog;
 }
 
+//Called shortly after startup: a saved gs_usb adapter that isn't plugged in gets a prompt, with the option
+//to remove it from the saved list or open this connection list.
+void ConnectionWindow::checkSavedDevicesPresent()
+{
+    const QStringList present = GsUsbConnection::availableDevices();
+    const QList<CANConnection*> conns = CANConManager::getInstance()->getConnections();
+    for (int row = 0; row < conns.count(); ++row) {
+        CANConnection* conn_p = conns.at(row);
+        if (conn_p->getType() != CANCon::GSUSB) continue;
+        const QString serial = conn_p->getPort();
+        if (present.contains(serial) || mIgnoredMissing.contains(serial)) continue;
+
+        QMessageBox box(this);
+        box.setIcon(QMessageBox::Warning);
+        box.setWindowTitle(tr("Saved device not detected"));
+        box.setText(tr("Previous device '%1' is not detected.\n\nCheck the USB connection, or remove this saved connection if you no longer use it.").arg(serial));
+        QPushButton *removeBtn = box.addButton(tr("Remove saved connection"), QMessageBox::DestructiveRole);
+        QPushButton *showBtn = box.addButton(tr("Show connection list"), QMessageBox::ActionRole);
+        QPushButton *keepBtn = box.addButton(tr("Keep"), QMessageBox::AcceptRole);
+        box.setDefaultButton(keepBtn);
+        box.exec();
+
+        if (box.clickedButton() == removeBtn) {
+            ui->tableConnections->setCurrentIndex(connModel->index(row, 1));
+            handleRemoveConn();
+            saveConnections();
+            checkSavedDevicesPresent(); //the list changed, so check the rest
+            return;
+        }
+        if (box.clickedButton() == showBtn) {
+            show();
+            raise();
+            activateWindow();
+        }
+        mIgnoredMissing << serial;
+    }
+}
+
 void ConnectionWindow::handleRemoveConn()
 {
     int selIdx = ui->tableConnections->selectionModel()->currentIndex().row();
@@ -447,6 +497,7 @@ void ConnectionWindow::saveBusSettings()
         }
 
         conn_p->setBusSettings(offset, bus);
+        saveConnections(); //keep the saved list current, so a crash or force-quit doesn't lose it
 
         //Confirm what was saved, so there's no need to click Save again to check it took.
         const QString speedText = bus.getSpeed() > 0
@@ -744,9 +795,25 @@ void ConnectionWindow::loadConnections()
     if (err)
         return;
 
+    /* second channel settings (optional: older saves don't have them) */
+    QVector<int> busSpeeds1, listenOnlys1, actives1;
+    vlist = settings.value("connections/busSpeeds1").toList();
+    for (const QVariant &v : std::as_const(vlist)) busSpeeds1 << v.toInt();
+    vlist = settings.value("connections/listenOnlys1").toList();
+    for (const QVariant &v : std::as_const(vlist)) listenOnlys1 << v.toInt();
+    vlist = settings.value("connections/actives1").toList();
+    for (const QVariant &v : std::as_const(vlist)) actives1 << v.toInt();
+
     for(int i = 0 ; i < portNames.count() ; i++)
     {
         CANConnection* conn_p = create((CANCon::type)devTypes[i], portNames[i], driverNames[i], serialSpeeds[i], busSpeeds[i], isCanFds[i] ? true : false, DataRates[i], listenOnlys[i] ? true : false, actives[i] ? true : false);
+        if (conn_p && i < busSpeeds1.count() && busSpeeds1[i] > 0 && conn_p->getNumBuses() > 1) {
+            CANBus bus1;
+            bus1.setSpeed(busSpeeds1[i]);
+            bus1.setActive(i < actives1.count() && actives1[i]);
+            bus1.setListenOnly(i < listenOnlys1.count() && listenOnlys1[i]);
+            conn_p->setBusSettings(1, bus1);
+        }
         /* add connection to model */
         connModel->add(conn_p);
     }
@@ -770,6 +837,7 @@ void ConnectionWindow::saveConnections()
     QVector<int> CanFds;
     QVector<int> ListenOnlys;
     QVector<int> Actives;
+    QVector<int> busSpeeds1, ListenOnlys1, Actives1;   //second channel (X2 bus 1), 0 when not used
 
     QStringList  slist;
     QVariantList vlist;
@@ -793,6 +861,16 @@ void ConnectionWindow::saveConnections()
             DataRates.append(0);
             ListenOnlys.append(0);
             Actives.append(1);
+        }
+        CANBus bus1;
+        if (conn_p->getNumBuses() > 1 && conn_p->getBusSettings(1, bus1)) {
+            busSpeeds1.append(bus1.getSpeed());
+            ListenOnlys1.append(bus1.isListenOnly() ? 1 : 0);
+            Actives1.append(bus1.isActive() ? 1 : 0);
+        } else {
+            busSpeeds1.append(0);
+            ListenOnlys1.append(0);
+            Actives1.append(0);
         }
         serialSpeeds.append(conn_p->getSerialSpeed());
         portNames.append(conn_p->getPort());
@@ -853,6 +931,18 @@ void ConnectionWindow::saveConnections()
     for (int v : Actives)
         vlist << v;
     settings.setValue("connections/actives", vlist);
+
+    vlist.clear();
+    for (int v : busSpeeds1) vlist << v;
+    settings.setValue("connections/busSpeeds1", vlist);
+
+    vlist.clear();
+    for (int v : ListenOnlys1) vlist << v;
+    settings.setValue("connections/listenOnlys1", vlist);
+
+    vlist.clear();
+    for (int v : Actives1) vlist << v;
+    settings.setValue("connections/actives1", vlist);
 }
 
 void ConnectionWindow::moveConnUp()
