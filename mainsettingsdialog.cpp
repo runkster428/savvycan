@@ -99,7 +99,7 @@ MainSettingsDialog::MainSettingsDialog(QWidget *parent) :
     QString decPass = crypto.decryptToString(encPass);
     ui->lineRemotePassword->setText(decPass);
 
-    ui->cbLoadConnections->setChecked(settings.value("Main/SaveRestoreConnections", true).toBool());
+    ui->cbLoadConnections->setChecked(settings.value("Main/SaveRestoreConnectionsV2", true).toBool());
 
     ui->spinFontSize->setValue(settings.value("Main/FontSize", ui->cbDisplayHex->font().pointSize()).toUInt());
     ui->cbFontFixedWidth->setChecked(settings.value("Main/FontFixedWidth", false).toBool());
@@ -142,7 +142,7 @@ MainSettingsDialog::MainSettingsDialog(QWidget *parent) :
     ui->cbCSVAbsTime->setChecked(settings.value("Main/CSVAbsTime", false).toBool());
     ui->comboSendingBus->setCurrentIndex(settings.value("Playback/SendingBus", 4).toInt());
     ui->cbUseFiltered->setChecked(settings.value("Main/UseFiltered", false).toBool());
-    ui->cbAskLogNotes->setChecked(settings.value("LogNotes/AskOnSave", true).toBool());
+    ui->cbAskLogNotes->setChecked(settings.value("LogNotes/AskOnSaveV2", false).toBool());
     ui->cbAskCaptureNotes->setChecked(settings.value("LogNotes/AskOnCapture", true).toBool());
     ui->cbUseOpenGL->setChecked(settings.value("Main/UseOpenGL", false).toBool());
     ui->cbFilterLabeling->setChecked(settings.value("Main/FilterLabeling", true).toBool());
@@ -311,7 +311,7 @@ void MainSettingsDialog::updateSettings()
     settings.setValue("Main/UseHex", ui->cbDisplayHex->isChecked());
     settings.setValue("Main/UseHexAndDec", ui->cbDisplayHexAndDec->isChecked());
     settings.setValue("Main/UseFiltered", ui->cbUseFiltered->isChecked());
-    settings.setValue("LogNotes/AskOnSave", ui->cbAskLogNotes->isChecked());
+    settings.setValue("LogNotes/AskOnSaveV2", ui->cbAskLogNotes->isChecked());
     settings.setValue("LogNotes/AskOnCapture", ui->cbAskCaptureNotes->isChecked());
     settings.setValue("Main/UseOpenGL", ui->cbUseOpenGL->isChecked());
     settings.setValue("Main/EqualDataSniff", ui->cbEqualSniffer->isChecked());
@@ -322,7 +322,7 @@ void MainSettingsDialog::updateSettings()
     settings.setValue("Main/TimeClock", ui->rbSysClock->isChecked());
     settings.setValue("Main/CSVAbsTime", ui->cbCSVAbsTime->isChecked());
     settings.setValue("Main/SaveRestorePositions", ui->cbRestorePositions->isChecked());
-    settings.setValue("Main/SaveRestoreConnections", ui->cbLoadConnections->isChecked());
+    settings.setValue("Main/SaveRestoreConnectionsV2", ui->cbLoadConnections->isChecked());
     settings.setValue("Main/ValidateComm", ui->cbValidate->isChecked());
     settings.setValue("Main/FilterLabeling", ui->cbFilterLabeling->isChecked());
     settings.setValue("Main/IgnoreDBCColors", ui->cbIgnoreDBCColors->isChecked());

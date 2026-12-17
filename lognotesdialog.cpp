@@ -16,7 +16,7 @@
 #include <QSettings>
 #include <QVBoxLayout>
 
-static const char *askOnSaveKey = "LogNotes/AskOnSave";
+static const char *askOnSaveKey = "LogNotes/AskOnSaveV2";
 static const char *askOnCaptureKey = "LogNotes/AskOnCapture";
 static const char *lastNotesKey = "LogNotes/Last";
 static const char *templatesKey = "LogNotes/Templates";
@@ -332,7 +332,7 @@ void LogNotesDialog::finish(Choice choice)
 
 bool LogNotesDialog::askOnSave()
 {
-    return QSettings().value(askOnSaveKey, true).toBool();
+    return QSettings().value(askOnSaveKey, false).toBool();
 }
 
 void LogNotesDialog::setAskOnSave(bool ask)

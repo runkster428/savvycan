@@ -63,7 +63,7 @@ ConnectionWindow::ConnectionWindow(QWidget *parent) :
     ui->btnSendText->setEnabled(false);
     ui->lineSend->setEnabled(false);
 
-    if (settings.value("Main/SaveRestoreConnections", true).toBool())
+    if (settings.value("Main/SaveRestoreConnectionsV2", true).toBool())
     {
         /* load connection configuration */
         loadConnections();
@@ -340,9 +340,9 @@ void ConnectionWindow::showStartupReminder()
     QMessageBox box(this);
     box.setIcon(QMessageBox::Information);
     box.setWindowTitle(tr("Check device connection"));
-    box.setText(tr("Check that your CAN bus adapter is plugged in and connected, then click OK to continue."));
+    box.setText(tr("Check that your CAN bus adapter is connected.  Click OK to continue or review and manage the current connections."));
     QPushButton *okBtn = box.addButton(tr("OK"), QMessageBox::AcceptRole);
-    QPushButton *manageBtn = box.addButton(tr("Check / manage CAN bus connections"), QMessageBox::ActionRole);
+    QPushButton *manageBtn = box.addButton(tr("Review/manage CAN bus connections"), QMessageBox::ActionRole);
     box.setDefaultButton(okBtn);
     box.exec();
 
