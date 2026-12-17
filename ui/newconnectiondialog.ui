@@ -165,6 +165,13 @@
     <widget class="QComboBox" name="cbCANSpeed"/>
    </item>
    <item>
+    <widget class="QCheckBox" name="cbListenOnly">
+     <property name="text">
+      <string>Listen only (receive, don't transmit)</string>
+     </property>
+    </widget>
+   </item>
+   <item>
     <widget class="QCheckBox" name="cbCanFd">
      <property name="text">
       <string>CAN-FD</string>

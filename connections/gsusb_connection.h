@@ -32,7 +32,7 @@ public:
     static constexpr quint16 USB_VID = 0x1d50;
     static constexpr quint16 USB_PID = 0x606f;
 
-    GsUsbConnection(QString serialNumber, int busSpeed = 500000);
+    GsUsbConnection(QString serialNumber, int busSpeed = 500000, bool listenOnly = false);
     ~GsUsbConnection() override;
 
     static bool isAvailable();                 //built with libusb

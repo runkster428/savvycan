@@ -53,7 +53,7 @@ CANConnection* CanConFactory::create(type pType, QString pPortName, QString pDri
     case PICOFLEXRAY:
         return new PicoFlexRay(pPortName);
     case GSUSB:
-        return new GsUsbConnection(pPortName, pBusSpeed);
+        return new GsUsbConnection(pPortName, pBusSpeed, pListenOnly);
     default: {}
     }
 

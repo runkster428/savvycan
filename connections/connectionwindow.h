@@ -73,8 +73,7 @@ private:
     void populateBusDetails(int offset);
     void loadConnections();
     void saveConnections();
-    void checkSavedDevicesPresent();
-    QStringList mIgnoredMissing;   //saved devices the user chose to keep for this session
+    void showStartupReminder();
     void showEvent(QShowEvent *);
     void closeEvent(QCloseEvent *event);
     bool eventFilter(QObject *obj, QEvent *event);

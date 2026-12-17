@@ -44,7 +44,7 @@ constexpr unsigned char EP_BULK_IN  = 0x81;
 constexpr unsigned int  CTRL_TIMEOUT_MS = 500;
 }
 
-GsUsbConnection::GsUsbConnection(QString serialNumber, int busSpeed) :
+GsUsbConnection::GsUsbConnection(QString serialNumber, int busSpeed, bool listenOnly) :
     CANConnection(serialNumber, "GS_USB", CANCon::GSUSB, 0, busSpeed, false, 0, 2, 4000, true),
     mSerial(serialNumber),
     mBusSpeed(busSpeed),
@@ -57,6 +57,7 @@ GsUsbConnection::GsUsbConnection(QString serialNumber, int busSpeed) :
     CANBus bus0;
     bus0.setSpeed(mBusSpeed);
     bus0.setActive(true);
+    bus0.setListenOnly(listenOnly);
     setBusConfig(0, bus0);
     qDebug() << "GsUsbConnection()";
 }

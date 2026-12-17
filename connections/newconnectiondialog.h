@@ -32,6 +32,7 @@ public:
     int getSerialSpeed();
     int getBusSpeed();
     bool isCanFd();
+    bool isListenOnly();
     int getDataRate();
 
 public slots:

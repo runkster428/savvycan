@@ -81,7 +81,7 @@ NewConnectionDialog::NewConnectionDialog(QVector<QString>* gvretips, QVector<QSt
 void NewConnectionDialog::buildDetectPanel()
 {
     mManualWidgets = { ui->gbType, ui->lblDeviceType, ui->cbDeviceType, ui->lPort, ui->cbPort,
-                       ui->lblSerialSpeed, ui->cbSerialSpeed, ui->lblCANSpeed, ui->cbCANSpeed,
+                       ui->lblSerialSpeed, ui->cbSerialSpeed, ui->lblCANSpeed, ui->cbCANSpeed, ui->cbListenOnly,
                        ui->cbCanFd, ui->lblDataRate, ui->cbDataRate };
 
     QGroupBox *box = new QGroupBox(tr("Detected devices"), this);
@@ -252,6 +252,7 @@ void NewConnectionDialog::handleConnTypeChanged()
     if (ui->rbCanlogserver->isChecked()) selectCANlogserver();
     if (ui->rbPicoFlexRay->isChecked()) selectPicoFlexRay();
     if (ui->rbGsUsb->isChecked()) selectGsUsb();
+    ui->cbListenOnly->setHidden(!ui->rbGsUsb->isChecked());
 }
 
 void NewConnectionDialog::handleDeviceTypeChanged()
@@ -463,6 +464,7 @@ void NewConnectionDialog::selectGsUsb()
     ui->lblDeviceType->setHidden(true);
     ui->cbDeviceType->setHidden(true);
     ui->cbCANSpeed->setHidden(false);   //the bitrate of the channel; the adapter uses this for bus 0
+    ui->cbListenOnly->setHidden(false);
     ui->cbCANSpeed->setEnabled(true);
     fillBusSpeedLists();
     ui->lblCANSpeed->setHidden(false);
@@ -680,6 +682,11 @@ int NewConnectionDialog::getDataRate()
         return ui->cbDataRate->currentText().toInt();
     }
     else return 0;
+}
+
+bool NewConnectionDialog::isListenOnly()
+{
+    return getConnectionType() == CANCon::GSUSB && ui->cbListenOnly->isChecked();
 }
 
 bool NewConnectionDialog::isCanFd()

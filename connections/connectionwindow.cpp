@@ -6,7 +6,6 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QTimer>
-#include "connections/gsusb_connection.h"
 #include "mainwindow.h"
 #include "helpwindow.h"
 #include "ui_connectionwindow.h"
@@ -68,7 +67,7 @@ ConnectionWindow::ConnectionWindow(QWidget *parent) :
     {
         /* load connection configuration */
         loadConnections();
-        QTimer::singleShot(1500, this, &ConnectionWindow::checkSavedDevicesPresent);
+        QTimer::singleShot(1500, this, &ConnectionWindow::showStartupReminder);
     }
 
     connect(ui->btnDisconnect, &QPushButton::clicked, this, &ConnectionWindow::handleRemoveConn); // <-- Disconnect
@@ -319,6 +318,9 @@ void ConnectionWindow::handleNewConn()
             newActive = cfg.value("Main/LastSerialBusActive", true).toBool();
         }
 
+        if (newType == CANCon::GSUSB)
+            newListenOnly = thisDialog->isListenOnly();
+
         conn = create(newType, newPort, newDriver, newSerialSpeed, newBusSpeed, newCanFd, newDataRate, newListenOnly, newActive);
         if (conn)
         {
@@ -329,41 +331,25 @@ void ConnectionWindow::handleNewConn()
     delete thisDialog;
 }
 
-//Called shortly after startup: a saved gs_usb adapter that isn't plugged in gets a prompt, with the option
-//to remove it from the saved list or open this connection list.
-void ConnectionWindow::checkSavedDevicesPresent()
+//Shown once at startup when there are saved connections: reminds the user to check the device connection,
+//with a way to open the connection list to check or manage them.
+void ConnectionWindow::showStartupReminder()
 {
-    const QStringList present = GsUsbConnection::availableDevices();
-    const QList<CANConnection*> conns = CANConManager::getInstance()->getConnections();
-    for (int row = 0; row < conns.count(); ++row) {
-        CANConnection* conn_p = conns.at(row);
-        if (conn_p->getType() != CANCon::GSUSB) continue;
-        const QString serial = conn_p->getPort();
-        if (present.contains(serial) || mIgnoredMissing.contains(serial)) continue;
+    if (CANConManager::getInstance()->getConnections().isEmpty()) return;
 
-        QMessageBox box(this);
-        box.setIcon(QMessageBox::Warning);
-        box.setWindowTitle(tr("Saved device not detected"));
-        box.setText(tr("Previous device '%1' is not detected.\n\nCheck the USB connection, or remove this saved connection if you no longer use it.").arg(serial));
-        QPushButton *removeBtn = box.addButton(tr("Remove saved connection"), QMessageBox::DestructiveRole);
-        QPushButton *showBtn = box.addButton(tr("Show connection list"), QMessageBox::ActionRole);
-        QPushButton *keepBtn = box.addButton(tr("Keep"), QMessageBox::AcceptRole);
-        box.setDefaultButton(keepBtn);
-        box.exec();
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Information);
+    box.setWindowTitle(tr("Check device connection"));
+    box.setText(tr("Check that your CAN bus adapter is plugged in and connected, then click OK to continue."));
+    QPushButton *okBtn = box.addButton(tr("OK"), QMessageBox::AcceptRole);
+    QPushButton *manageBtn = box.addButton(tr("Check / manage CAN bus connections"), QMessageBox::ActionRole);
+    box.setDefaultButton(okBtn);
+    box.exec();
 
-        if (box.clickedButton() == removeBtn) {
-            ui->tableConnections->setCurrentIndex(connModel->index(row, 1));
-            handleRemoveConn();
-            saveConnections();
-            checkSavedDevicesPresent(); //the list changed, so check the rest
-            return;
-        }
-        if (box.clickedButton() == showBtn) {
-            show();
-            raise();
-            activateWindow();
-        }
-        mIgnoredMissing << serial;
+    if (box.clickedButton() == manageBtn) {
+        show();
+        raise();
+        activateWindow();
     }
 }
 
