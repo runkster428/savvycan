@@ -70,12 +70,21 @@ ConnectionWindow::ConnectionWindow(QWidget *parent) :
         settings.setValue("Main/ConnectionsResetV1", true);
     }
 
+    //first launch only: point the user at the connections screen to set up their adapter
+    const bool firstLaunch = !settings.contains("Main/SetupPromptShown");
+    if (firstLaunch)
+        settings.setValue("Main/SetupPromptShown", true);
+
     if (settings.value("Main/SaveRestoreConnectionsV2", true).toBool())
     {
         /* load connection configuration */
         loadConnections();
-        QTimer::singleShot(1500, this, &ConnectionWindow::showStartupReminder);
+        if (!firstLaunch)
+            QTimer::singleShot(1500, this, &ConnectionWindow::showStartupReminder);
     }
+
+    if (firstLaunch)
+        QTimer::singleShot(1500, this, &ConnectionWindow::showFirstLaunchPrompt);
 
     connect(ui->btnDisconnect, &QPushButton::clicked, this, &ConnectionWindow::handleRemoveConn); // <-- Disconnect
     connect(ui->btnSendHex, &QPushButton::clicked, this, &ConnectionWindow::handleSendHex);
@@ -336,6 +345,25 @@ void ConnectionWindow::handleNewConn()
         }
     }
     delete thisDialog;
+}
+
+//Shown once, on the first launch only: directs the user to set up CAN bus connections on the connections screen.
+void ConnectionWindow::showFirstLaunchPrompt()
+{
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Information);
+    box.setWindowTitle(tr("Set up CAN bus connections"));
+    box.setText(tr("Welcome. To start, set up your CAN bus connections: add your adapter on the connections screen and choose its bus speed."));
+    QPushButton *setupBtn = box.addButton(tr("Set up connections"), QMessageBox::AcceptRole);
+    box.addButton(tr("Later"), QMessageBox::RejectRole);
+    box.setDefaultButton(setupBtn);
+    box.exec();
+
+    if (box.clickedButton() == setupBtn) {
+        show();
+        raise();
+        activateWindow();
+    }
 }
 
 //Shown once at startup when there are saved connections: reminds the user to check the device connection,

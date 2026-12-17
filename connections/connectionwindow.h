@@ -74,6 +74,7 @@ private:
     void loadConnections();
     void saveConnections();
     void showStartupReminder();
+    void showFirstLaunchPrompt();
     void showEvent(QShowEvent *);
     void closeEvent(QCloseEvent *event);
     bool eventFilter(QObject *obj, QEvent *event);
